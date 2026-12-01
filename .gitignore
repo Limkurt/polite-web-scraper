@@ -1,0 +1,36 @@
+# Cached HTML snapshots
+cache/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments (uv / venv)
+.venv/
+venv/
+env/
+
+# Build & distribution artifacts
+build/
+dist/
+*.egg-info/
+
+# Environment variables & secrets
+.env
+.env.*
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editor / IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
