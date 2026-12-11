@@ -17,7 +17,7 @@ def get_html(url: str, session: requests.Session, force_refresh: bool = False) -
   if cache_path.exists() and not force_refresh:
      return cache_path.read_text(encoding="utf-8")
 
-  response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
+  response = session.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
   response.raise_for_status()
   cache_path.write_text(response.text, encoding="utf-8")
   time.sleep(1)
@@ -29,23 +29,41 @@ def scrape_catalogue(start_url: str, max_pages: int = 3) -> list:
   url, results = start_url, []
 
   for _ in range(max_pages):
-     soup = BeautifulSoup(get_html(url, session), "html.parser")
+    soup = BeautifulSoup(get_html(url, session), "html.parser")
 
-     books_url = [urljoin(URL, link.a.get('href')) for link in soup.find_all(class_ = "image_container")]
+    book_urls = [urljoin(url, link.a.get('href')) for link in soup.find_all(class_ = "image_container")]
 
-     if not books_url:
-        break
-     results.extend(books_url)
+    if not book_urls:
+      break
 
-     next_link = soup.select_one("li.next > a")
-     if not next_link or not next_link.get("href"):
-        break
-     url = urljoin(url, next_link["href"])
+    for book_url in book_urls:
+      inner_session = requests.Session()
+      book_details = BeautifulSoup(get_html(book_url, inner_session), "html.parser")
+      main = book_details.select_one("div.col-sm-6.product_main")
+
+      items = [{
+            "title": main.h1.get_text(strip=True),
+            "product_url": book_url,
+            "price_text": main.select_one("p.price_color").get_text(strip=True),
+            "availability_text": main.select_one("p.instock.availability").get_text(strip=True),
+            "rating_text": next((c for c in main.select_one("p.star-rating")["class"] if c != "star-rating"), None),
+            "description": desc.get_text(strip=True) if (desc := book_details.select_one("div#product_description + p")) else None,
+            "source_page": url,
+            "fetched_at": time.ctime()
+        }]
+      
+      results.extend(items)
+
+    next_link = soup.select_one("li.next > a")
+    if not next_link or not next_link.get("href"):
+      break
+    url = urljoin(url, next_link["href"])
 
   return results
 
 def main():
-  print(f"catalogue_pages={sum(1 for entry in CACHE_PATH.iterdir())}, discovered={len(scrape_catalogue(URL))}")
+  # print(f"catalogue_pages={sum(1 for entry in CACHE_PATH.iterdir())}, discovered={len(scrape_catalogue(URL))}")
+  print(f"detail_pages={len(scrape_catalogue(URL))}, {scrape_catalogue(URL)[:4]}")
 
 if __name__ == "__main__":
     main()
