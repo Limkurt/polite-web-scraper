@@ -1,15 +1,38 @@
 from bs4 import BeautifulSoup
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+from pydantic import BaseModel, TypeAdapter, ValidationError, HttpUrl, Field, field_validator
+from datetime import datetime, timezone, timedelta
+
 import requests
-import time
+import json, time
+
 
 CACHE_PATH = Path("cache")
 CACHE_PATH.mkdir(exist_ok=True)
+OUTPUT_PATH = Path("output")
+OUTPUT_PATH.mkdir(exist_ok=True)
 
 USER_AGENT = "FlyRankInternshipA9/1.0 https://github.com/Limkurt/polite-web-scraper.git"
 URL = "https://books.toscrape.com/"
-   
+
+class Book(BaseModel):
+  title: str
+  product_url: HttpUrl
+  price_gbp: float = Field(ge=0, allow_inf_nan=False)
+  availability_text: str
+  rating_text: str
+  description: str | None
+  source_page: HttpUrl
+  fetched_at: datetime
+
+  @field_validator("price_gbp", mode="before")
+  @classmethod
+  def parse_price(cls, value):
+    if isinstance(value, str):
+      return value.strip().removeprefix("Â£").replace(",", "")
+    return value
+
 def get_html(url: str, session: requests.Session, force_refresh: bool = False) -> str:
   slug = urlparse(url).path.strip("/").replace("/", "-") or "catalogue-page-1.html"
   cache_path = CACHE_PATH / (slug if slug.endswith(".html")else f"{slug}.html")
@@ -24,46 +47,65 @@ def get_html(url: str, session: requests.Session, force_refresh: bool = False) -
   return response.text
 
 
+def parse_book(html: str, book_url: str, source_page: str) -> Book:
+  soup = BeautifulSoup(html, "html.parser")
+  main = soup.select_one("div.product_main")
+  desc = soup.select_one("div#product_description + p")
+  rating = main.select_one("p.star-rating")["class"]
+
+  return Book(
+    title=main.h1.get_text(strip=True),
+    product_url=book_url,
+    price_gbp=main.select_one("p.price_color").get_text(strip=True),
+    availability_text=main.select_one("p.instock.availability").get_text(strip=True),
+    rating_text=next((c for c in rating if c != "star-rating"), None),
+    description=desc.get_text(strip=True) if desc else None,
+    source_page=source_page,
+    fetched_at=datetime.now(timezone(timedelta(hours=8)))
+  )
+
 def scrape_catalogue(start_url: str, max_pages: int = 3) -> list:
-  session = requests.Session()
-  url, results = start_url, []
+  url, results, errors, seen = start_url, [], [], set()
 
-  for _ in range(max_pages):
-    soup = BeautifulSoup(get_html(url, session), "html.parser")
+  with requests.Session() as session:
+    for _ in range(max_pages):
+      soup = BeautifulSoup(get_html(url, session), "html.parser")
+      links = soup.select(".image_container > a")
+      if not links:
+        break
 
-    book_urls = [urljoin(url, link.a.get('href')) for link in soup.find_all(class_ = "image_container")]
+      for link in links:
+        book_url = urljoin(url, link["href"])
+        if book_url in seen:
+          continue
+        seen.add(book_url)
 
-    if not book_urls:
-      break
+        try:
+          html = get_html(book_url, session)
+          results.append(parse_book(html, book_url, url))
+        except (requests.RequestException, ValidationError,
+                AttributeError, TypeError, KeyError) as e:
+          errors.append({"url": book_url, "error": str(e)})
+        
+      next_link = soup.select_one("li.next > a")
+      if not next_link:
+        break
+      url = urljoin(url, next_link["href"])
 
-    for book_url in book_urls:
-      inner_session = requests.Session()
-      book_details = BeautifulSoup(get_html(book_url, inner_session), "html.parser")
-      main = book_details.select_one("div.col-sm-6.product_main")
+  (OUTPUT_PATH / "book.json").write_bytes(
+    TypeAdapter(list[Book]).dump_json(results, indent=2)
+  )
+  (OUTPUT_PATH / "errors.json").write_text(
+    json.dumps(errors, indent=2), encoding="utf-8"
+  )
 
-      items = [{
-            "title": main.h1.get_text(strip=True),
-            "product_url": book_url,
-            "price_text": main.select_one("p.price_color").get_text(strip=True),
-            "availability_text": main.select_one("p.instock.availability").get_text(strip=True),
-            "rating_text": next((c for c in main.select_one("p.star-rating")["class"] if c != "star-rating"), None),
-            "description": desc.get_text(strip=True) if (desc := book_details.select_one("div#product_description + p")) else None,
-            "source_page": url,
-            "fetched_at": time.ctime()
-        }]
-      
-      results.extend(items)
-
-    next_link = soup.select_one("li.next > a")
-    if not next_link or not next_link.get("href"):
-      break
-    url = urljoin(url, next_link["href"])
-
-  return results
+  return results, errors
 
 def main():
-  # print(f"catalogue_pages={sum(1 for entry in CACHE_PATH.iterdir())}, discovered={len(scrape_catalogue(URL))}")
-  print(f"detail_pages={len(scrape_catalogue(URL))}, {scrape_catalogue(URL)[:4]}")
+  results, errors = scrape_catalogue(URL)
+  first = results[0] if results else None
+  print(f"detail_pages={len(results)}, errors={len(errors)}")
+  print(first)
 
 if __name__ == "__main__":
     main()
