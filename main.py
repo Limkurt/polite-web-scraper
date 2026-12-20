@@ -57,7 +57,7 @@ def get_html(url: str, session: requests.Session, stats: dict, force_refresh: bo
       return ""
 
   cache_path.write_text(response.text, encoding="utf-8")
-  time.sleep(1)
+  time.sleep(500)
   return response.text
 
 
