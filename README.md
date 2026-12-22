@@ -14,7 +14,7 @@ This site was chosen since it is specifically built to be learning ground for we
 
 ## Setup
 
-Install [![uv](https://docs.astral.sh/uv/getting-started/installation/)]
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 # Install required python version and all dependencies.
